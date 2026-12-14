@@ -260,6 +260,7 @@
       </button>
 
       <div id="erro"></div>
+      <div id="statusTentativasLogin" class="text-center fw-bold mt-2 text-danger" aria-live="polite" hidden></div>
     </form>
   </div>
 </div>
@@ -322,30 +323,141 @@
     document.getElementById("pass").value = "";
   };
 
-  document.getElementById("formLogin").addEventListener("submit", async function (e) {
+  // Controle complementar no navegador; não substitui o Rate Limit do servidor.
+  const LIMITE_TENTATIVAS_LOGIN = 3;
+  const DURACAO_BLOQUEIO_LOGIN = 5 * 60 * 1000;
+  const PREFIXO_TENTATIVAS_LOGIN = "pluma:login:tentativas:v1:";
+  const memoriaTentativasLogin = new Map();
+  const formularioLogin = document.getElementById("formLogin");
+  const campoEmailLogin = document.getElementById("user");
+  const campoSenhaLogin = document.getElementById("pass");
+  const botaoLogin = formularioLogin.querySelector("button[type='submit']");
+  const statusTentativasLogin = document.getElementById("statusTentativasLogin");
+  let loginEmAndamento = false;
+
+  function chaveTentativasLogin(email) {
+    return PREFIXO_TENTATIVAS_LOGIN + email.trim().toLowerCase();
+  }
+
+  function salvarTentativasLogin(email, estado) {
+    const chave = chaveTentativasLogin(email);
+    if (estado) memoriaTentativasLogin.set(chave, estado);
+    else memoriaTentativasLogin.delete(chave);
+    try {
+      if (estado) localStorage.setItem(chave, JSON.stringify(estado));
+      else localStorage.removeItem(chave);
+    } catch (_) {
+      // Se o armazenamento estiver indisponível, o controle vale nesta página.
+    }
+  }
+
+  function lerTentativasLogin(email) {
+    const chave = chaveTentativasLogin(email);
+    let estado;
+    try {
+      const valor = localStorage.getItem(chave);
+      estado = valor ? JSON.parse(valor) : null;
+    } catch (_) {
+      estado = memoriaTentativasLogin.get(chave);
+    }
+    if (!estado || !Number.isInteger(estado.falhas) ||
+        estado.falhas < 0 || estado.falhas > LIMITE_TENTATIVAS_LOGIN ||
+        !Number.isFinite(estado.bloqueadoAte) || estado.bloqueadoAte < 0 ||
+        (estado.falhas === LIMITE_TENTATIVAS_LOGIN && !estado.bloqueadoAte) ||
+        (estado.bloqueadoAte && estado.bloqueadoAte <= Date.now())) {
+      if (estado) salvarTentativasLogin(email, null);
+      return { falhas: 0, bloqueadoAte: 0 };
+    }
+    return estado;
+  }
+
+  function atualizarBloqueioLogin() {
+    const email = campoEmailLogin.value.trim();
+    const estado = email ? lerTentativasLogin(email) : { falhas: 0, bloqueadoAte: 0 };
+    const segundos = Math.max(0, Math.ceil((estado.bloqueadoAte - Date.now()) / 1000));
+    const bloqueado = segundos > 0;
+    botaoLogin.disabled = loginEmAndamento || bloqueado;
+    botaoLogin.textContent = loginEmAndamento ? "Entrando..." : bloqueado ? "Entrar bloqueado" : "Entrar";
+    let texto = "";
+    if (bloqueado) {
+      const minutos = String(Math.floor(segundos / 60)).padStart(2, "0");
+      const resto = String(segundos % 60).padStart(2, "0");
+      texto = `Muitas tentativas incorretas. Tente novamente em ${minutos}:${resto}.`;
+    } else if (estado.falhas > 0) {
+      const restantes = LIMITE_TENTATIVAS_LOGIN - estado.falhas;
+      texto = restantes === 1 ? "Resta 1 tentativa." : `Restam ${restantes} tentativas.`;
+    }
+    if (statusTentativasLogin.textContent !== texto) statusTentativasLogin.textContent = texto;
+    statusTentativasLogin.hidden = !texto;
+  }
+
+  campoEmailLogin.addEventListener("input", atualizarBloqueioLogin);
+  window.addEventListener("storage", function (evento) {
+    if (evento.key === null || evento.key.startsWith(PREFIXO_TENTATIVAS_LOGIN)) atualizarBloqueioLogin();
+  });
+  window.addEventListener("pageshow", atualizarBloqueioLogin);
+  setInterval(atualizarBloqueioLogin, 1000);
+  atualizarBloqueioLogin();
+
+  formularioLogin.addEventListener("submit", async function (e) {
     e.preventDefault();
+    if (loginEmAndamento) return;
 
-    const u = document.getElementById("user").value.trim();
-    const p = document.getElementById("pass").value.trim();
+    const u = campoEmailLogin.value.trim();
+    const p = campoSenhaLogin.value.trim();
     const erro = document.getElementById("erro");
-
-    const botao = this.querySelector("button[type='submit']");
-    botao.disabled = true;
-    botao.textContent = "Entrando...";
-    erro.innerText = "";
-
-    const resultado = await fazerLogin(u, p);
-
-    if (resultado.sucesso) {
-      window.location.href = resultado.destino || "index.html";
+    if (!u || !p) return;
+    if (lerTentativasLogin(u).bloqueadoAte > Date.now()) {
+      atualizarBloqueioLogin();
       return;
     }
 
-    erro.innerText = resultado.mensagem || "Falha no login";
-    document.getElementById("pass").value = "";
-    document.getElementById("pass").focus();
-    botao.disabled = false;
-    botao.textContent = "Entrar";
+    loginEmAndamento = true;
+    campoEmailLogin.readOnly = true;
+    campoSenhaLogin.readOnly = true;
+    atualizarBloqueioLogin();
+    erro.style.color = "red";
+    erro.innerText = "";
+    let redirecionando = false;
+
+    try {
+      const resultado = await fazerLogin(u, p);
+      if (resultado.sucesso) {
+        salvarTentativasLogin(u, null);
+        redirecionando = true;
+        window.location.href = resultado.destino || "index.html";
+        return;
+      }
+
+      // auth.js classifica vários erros como credenciais; conte apenas o erro
+      // específico de credenciais inválidas, não rede, limite ou conta inativa.
+      const credenciaisInvalidas = resultado.erro === "credenciais" &&
+        /^invalid login credentials\.?$/i.test(String(resultado.mensagem || "").trim());
+      if (credenciaisInvalidas) {
+        const estado = lerTentativasLogin(u);
+        if (!estado.bloqueadoAte) {
+          const falhas = Math.min(LIMITE_TENTATIVAS_LOGIN, estado.falhas + 1);
+          salvarTentativasLogin(u, {
+            falhas,
+            bloqueadoAte: falhas >= LIMITE_TENTATIVAS_LOGIN ? Date.now() + DURACAO_BLOQUEIO_LOGIN : 0
+          });
+        }
+        erro.innerText = "E-mail ou senha inválidos.";
+      } else {
+        erro.innerText = resultado.mensagem || "Falha no login";
+      }
+    } catch (_) {
+      erro.innerText = "Não foi possível acessar o serviço de autenticação. Tente novamente.";
+    } finally {
+      if (!redirecionando) {
+        loginEmAndamento = false;
+        campoEmailLogin.readOnly = false;
+        campoSenhaLogin.readOnly = false;
+        campoSenhaLogin.value = "";
+        campoSenhaLogin.focus();
+        atualizarBloqueioLogin();
+      }
+    }
   });
 
   document.getElementById("btnRecuperar").addEventListener("click", async function () {

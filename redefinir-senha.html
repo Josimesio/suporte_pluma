@@ -19,12 +19,12 @@
   <main class="card reset-card shadow">
     <div class="card-body p-4">
       <h1 class="h4 mb-3">Redefinir senha</h1>
-      <p class="text-muted">Digite uma nova senha com pelo menos 8 caracteres.</p>
+      <p class="text-muted">Digite uma nova senha com pelo menos 15 caracteres.</p>
       <form id="formRedefinir">
         <label for="novaSenha" class="form-label">Nova senha</label>
-        <input id="novaSenha" type="password" class="form-control mb-3" minlength="8" autocomplete="new-password" required disabled>
+        <input id="novaSenha" type="password" class="form-control mb-3" minlength="15" autocomplete="new-password" required disabled>
         <label for="confirmarSenha" class="form-label">Confirmar nova senha</label>
-        <input id="confirmarSenha" type="password" class="form-control mb-3" minlength="8" autocomplete="new-password" required disabled>
+        <input id="confirmarSenha" type="password" class="form-control mb-3" minlength="15" autocomplete="new-password" required disabled>
         <button type="submit" class="btn btn-success w-100" disabled>Salvar nova senha</button>
       </form>
       <div id="mensagem" class="mt-3 text-center" aria-live="polite">Validando o link de recuperação...</div>
@@ -46,6 +46,13 @@
     }
 
     function mensagemErroRecuperacao(erro) {
+      if (erro?.code === "weak_password") {
+        return "A senha não atende aos requisitos de segurança. Utilize pelo menos 15 caracteres.";
+      }
+      if (erro?.code === "same_password") {
+        return "A nova senha deve ser diferente da senha atual.";
+      }
+
       const texto = String(erro?.message || erro || "").toLowerCase();
 
       if (
@@ -152,6 +159,12 @@
       if (!sessaoRecuperacaoPronta || !supabaseRecuperacao) {
         mensagem.className = "mt-3 text-center text-danger";
         mensagem.textContent = "O link de recuperação ainda não foi validado. Solicite um novo e-mail.";
+        return;
+      }
+
+      if (Array.from(senha).length < 15) {
+        mensagem.className = "mt-3 text-center text-danger";
+        mensagem.textContent = "A senha deve possuir pelo menos 15 caracteres.";
         return;
       }
 

@@ -384,21 +384,7 @@
     return /^[^\s@]+@(plumaagro\.com\.br|ninecon\.com\.br)$/i.test(String(email || "").trim());
   }
 
-  function mensagemSituacaoEmail(situacao) {
-    if (situacao === "cadastrado") return "Este e-mail já possui cadastro no portal. Use Entrar ou Esqueci minha senha.";
-    if (situacao === "pendente") return "Já existe uma solicitação de acesso pendente para este e-mail. Aguarde a análise do administrador.";
-    if (situacao === "invalido") return mensagemEmailCorporativo;
-    return "";
-  }
-
-  async function consultarSituacaoEmail(email) {
-    const supabase = await obterClienteSupabase();
-    const { data, error } = await supabase.rpc("situacao_email_portal", { p_email: email });
-    if (error) throw error;
-    return data;
-  }
-
-  document.getElementById("btnSolicitarAcesso").addEventListener("click", async function () {
+  document.getElementById("btnSolicitarAcesso").addEventListener("click", function () {
     const emailInformado = document.getElementById("user").value.trim().toLowerCase();
     const erro = document.getElementById("erro");
 
@@ -414,28 +400,11 @@
       return;
     }
 
-    this.disabled = true;
-    erro.style.color = "#062b57";
-    erro.innerText = "Verificando cadastro...";
-    try {
-      const situacao = await consultarSituacaoEmail(emailInformado);
-      if (situacao !== "disponivel") {
-        erro.style.color = "red";
-        erro.innerText = mensagemSituacaoEmail(situacao);
-        return;
-      }
-
-      erro.innerText = "";
-      document.getElementById("emailSolicitacao").value = emailInformado;
-      document.getElementById("erroSolicitacao").innerText = "";
-      modalSolicitacao.classList.add("aberto");
-      document.getElementById("setorSolicitacao").focus();
-    } catch (error) {
-      erro.style.color = "red";
-      erro.innerText = "Não foi possível verificar o cadastro. Atualize a página ou tente novamente mais tarde.";
-    } finally {
-      this.disabled = false;
-    }
+    erro.innerText = "";
+    document.getElementById("emailSolicitacao").value = emailInformado;
+    document.getElementById("erroSolicitacao").innerText = "";
+    modalSolicitacao.classList.add("aberto");
+    document.getElementById("setorSolicitacao").focus();
   });
 
   document.getElementById("btnCancelarSolicitacao").addEventListener("click", function () {
@@ -481,33 +450,29 @@
 
     try {
       const supabase = await obterClienteSupabase();
-      const { error } = await supabase
-        .from("solicitacoes_acesso")
-        .insert({
-          email, setor, gestor, cargo, motivo,
-          prazo_tipo: prazoTipo, prazo_ate: prazoAte, declaracao_aceita: declaracao
-        });
+      const { error } = await supabase.rpc("solicitar_acesso_portal", {
+        p_email: email,
+        p_setor: setor,
+        p_gestor: gestor,
+        p_cargo: cargo,
+        p_motivo: motivo,
+        p_prazo_tipo: prazoTipo,
+        p_prazo_ate: prazoAte,
+        p_declaracao_aceita: declaracao
+      });
 
       if (error) throw error;
 
       this.reset();
+      document.getElementById("prazoAteSolicitacao").required = false;
       document.getElementById("campoPrazoAte").classList.add("d-none");
       modalSolicitacao.classList.remove("aberto");
       const erro = document.getElementById("erro");
       erro.style.color = "#0e7a67";
-      erro.innerText = "Solicitação enviada. Aguarde a análise do administrador.";
+      erro.innerText = "Solicitação recebida. Caso seja necessário, o administrador dará continuidade ao processo de liberação de acesso.";
     } catch (error) {
       mensagem.style.color = "red";
-      try {
-        const situacao = await consultarSituacaoEmail(email);
-        mensagem.innerText = situacao !== "disponivel"
-          ? mensagemSituacaoEmail(situacao)
-          : "Não foi possível enviar a solicitação. Tente novamente mais tarde.";
-      } catch (_) {
-        mensagem.innerText = error && error.code === "23505"
-          ? "Já existe uma solicitação pendente para este e-mail."
-          : "Não foi possível enviar a solicitação. Tente novamente mais tarde.";
-      }
+      mensagem.innerText = "Não foi possível enviar a solicitação. Tente novamente mais tarde.";
     } finally {
       botao.disabled = false;
       botao.textContent = "Enviar solicitação";
